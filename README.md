@@ -1,114 +1,116 @@
-AWS EC2 Web Server Deployment | NGINX & Cloudflare
+# AWS EC2 + NGINX + Cloudflare Deployment
 
-Project Overview
+A small end-to-end deployment project: I provisioned an Ubuntu server on AWS EC2, administered it over SSH from Ubuntu running in VirtualBox, installed NGINX, opened it to the internet through a security group, and put my domain `oissa.dev` in front of it with Cloudflare DNS and SSL/TLS.
 
-An end-to-end cloud deployment project involving the provisioning of an AWS EC2 instance, Linux server configuration, NGINX web server deployment and domain management through Cloudflare.
+![Architecture](screenshots/architecture.png)
 
-The project involved establishing secure remote access from a local Ubuntu environment running in VirtualBox, configuring the cloud infrastructure and making the hosted website accessible over the internet.
+## The project
 
-The objective was to gain practical experience deploying and managing a Linux-based web server using cloud infrastructure and networking services.
+| Part | What I used |
+| --- | --- |
+| Cloud server | AWS EC2, Ubuntu |
+| Web server | NGINX, HTTP port 80 |
+| Remote access | SSH with an AWS key pair (`.pem`), from Ubuntu in VirtualBox |
+| Network control | AWS security group — SSH 22, HTTP 80 |
+| Domain + DNS | Cloudflare, `oissa.dev` |
+| SSL/TLS | Cloudflare Flexible mode |
 
-Technologies & Services
+## How I built it, in order
 
-Technology	Purpose
-AWS EC2	Cloud infrastructure and server hosting
-Ubuntu Linux	Server operating system
-Oracle VirtualBox	Local virtualisation environment
-AWS Key Pair	Secure private-key authentication
-SSH	Remote server connectivity
-NGINX	Web server
-Cloudflare	Domain registration and DNS management
-AWS Security Groups	Inbound network traffic control
-HTTP	Web communication protocol
+### 1. Domain ready in Cloudflare
 
-Project Implementation
+I registered and set up `oissa.dev` in Cloudflare first, so DNS was ready to point at the server once it existed.
 
-1. AWS Infrastructure Provisioning
+![oissa.dev ready in Cloudflare](screenshots/01-cloudflare-domain-ready.png)
 
-* Created and launched a new Ubuntu EC2 instance.
-* Generated an AWS key pair for secure instance access.
-* Configured the required network settings and inbound security rules.
+### 2. EC2 instance and security group
 
-2. Secure Remote Access
+I launched an Ubuntu EC2 instance with a key pair for SSH access. The security group controls what can reach it, so I set the inbound rules deliberately: SSH on port 22 for my admin access, HTTP on port 80 for web traffic. Nothing else open.
 
-* Transferred the AWS-generated .pem private key from Windows into Ubuntu VirtualBox using a shared folder.
-* Configured the SSH directory to store the private key.
-* Applied restrictive file permissions.
-* Established a secure SSH connection to the EC2 instance using key-based authentication.
+![Security group inbound rules: SSH 22 and HTTP 80](screenshots/02-security-group-rules.png)
 
-3. Linux Server Configuration
+### 3. SSH access from VirtualBox
 
-Updated the Ubuntu package lists:
+The `.pem` key downloaded to my Windows host, but I wanted to work from Ubuntu in VirtualBox. I set up a shared folder between Windows and the VM, copied the key into `~/.ssh/`, and locked its permissions down:
 
+```bash
+mkdir -p ~/.ssh
+cp /media/sf_AWS-Keys/*.pem ~/.ssh/
+chmod 400 ~/.ssh/*.pem
+ssh -i ~/.ssh/Virtualbox-key.pem ubuntu@<EC2_PUBLIC_IP>
+```
+
+With multiple instances in the account, I verified I was on the right one by comparing the public IP in the EC2 console with what the server itself reported:
+
+```bash
+curl -4 ifconfig.me
+```
+
+### 4. Install and start NGINX
+
+On the server:
+
+```bash
 sudo apt update
-
-Prepared the server for software installation.
-
-4. NGINX Installation & Service Management
-
-Installed NGINX:
-
 sudo apt install nginx -y
-
-Started the NGINX service:
-
 sudo systemctl start nginx
-
-Verified the service status:
-
 sudo systemctl status nginx
+```
 
-Confirmed that NGINX was running successfully.
+Then I tested it locally before trusting the network path:
 
-5. Network & Security Configuration
-
-Configured the AWS Security Group to allow inbound HTTP traffic through port 80.
-
-This enabled external browser requests to reach the NGINX web server hosted on the EC2 instance.
-
-6. Domain & DNS Management with Cloudflare
-
-Used Cloudflare for domain registration and DNS management.
-
-* Registered and managed the project domain.
-* Configured the domain’s DNS records.
-* Directed domain traffic towards the AWS EC2 public IPv4 address.
-
-7. Deployment Testing & Verification
-
-Tested the web server locally:
-
+```bash
 curl http://localhost
+```
 
-Verified that NGINX returned its default HTML response.
+`curl` returns the raw HTML rather than a rendered page — that's expected, and it confirmed NGINX was responding.
 
-Accessed the EC2 public IPv4 address through a web browser and confirmed that the NGINX welcome page was accessible externally.
+### 5. Test on the public IP
 
-Skills Demonstrated
+With port 80 open in the security group, the NGINX welcome page loaded in the browser on the instance's public IP. Server side done.
 
-* AWS cloud infrastructure provisioning.
-* Linux server administration.
-* AWS key-pair authentication and SSH.
-* Linux file permissions.
-* Package management and software installation.
-* NGINX service management.
-* AWS Security Group configuration.
-* HTTP and network connectivity.
-* Cloudflare domain and DNS management.
-* Server testing and deployment verification.
+![NGINX welcome page on the public IP](screenshots/03-nginx-welcome-ip.png)
 
-Project Outcome
+### 6. Domain timeout — the interesting part
 
-Successfully deployed a Linux-based NGINX web server on AWS EC2, established secure remote administration from Ubuntu VirtualBox and configured Cloudflare for domain and DNS management.
+Pointing the domain at the server didn't work first time: `oissa.dev` timed out in the browser even though NGINX was serving fine on the IP. That split the problem cleanly — the server and security group were proven good, so the fault was in the domain/DNS/SSL layer in front of it.
 
-The project demonstrated practical experience working across cloud infrastructure, Linux administration, networking and web server deployment.
+![oissa.dev timing out](screenshots/04-domain-timeout.png)
 
-Repository Documentation
+### 7. Cloudflare SSL/TLS set to Flexible
 
-For additional technical information about challenges encountered during implementation and their resolutions, see TROUBLESHOOTING.md.
+In Cloudflare I set the SSL/TLS encryption mode to **Flexible**, so Cloudflare encrypts traffic between the visitor and Cloudflare while talking to my origin over HTTP on port 80 — which is what the server was actually serving.
 
-⸻
+![Cloudflare SSL/TLS Flexible mode](screenshots/05-cloudflare-ssl-flexible.png)
 
-Project Status: Completed
+### 8. Live on the domain
 
-Technologies: AWS | Ubuntu | VirtualBox | SSH | NGINX | Cloudflare
+After that change, the NGINX welcome page loaded on `oissa.dev` itself. End to end: browser → Cloudflare → EC2 → NGINX.
+
+![NGINX live on oissa.dev](screenshots/06-nginx-welcome-domain.png)
+
+## Troubleshooting notes
+
+Full notes are in [`networking/TROUBLESHOOTING.md`](networking/TROUBLESHOOTING.md). The short version:
+
+- **Key in the wrong OS** — solved with a VirtualBox shared folder and `chmod 400` on the `.pem`.
+- **Which instance am I on?** — compared console IP against `curl -4 ifconfig.me` from the server.
+- **HTML in the terminal** — `curl` shows raw response; the browser renders it. Both are correct.
+- **Running ≠ reachable** — NGINX can be up locally while the security group still blocks the outside. Test localhost, then public IP, then domain, in that order.
+- **Domain timeout with a working server** — when the IP works and the domain doesn't, look at DNS/SSL in front of the server, not the server.
+
+## What this project shows
+
+- Provisioning and administering a Linux server on AWS EC2
+- Key-based SSH authentication and private-key file permissions
+- Security group rules scoped to exactly the ports needed
+- NGINX installation and service management with `systemctl`
+- Layer-by-layer connectivity testing: localhost → public IP → domain
+- Cloudflare domain, DNS and SSL/TLS configuration
+
+## Future improvements
+
+- Serve a real site instead of the default NGINX page, with a proper server block
+- HTTPS on the origin too (Full/Strict mode) instead of Flexible
+- Restrict SSH to my own IP instead of a broad range
+- Elastic IP so the DNS record survives instance stop/start
